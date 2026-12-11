@@ -111,7 +111,7 @@ fun CategoriesScreen(
             editingCategoryId = null
         }
         CategoryNameDialog(
-            categories = categories,
+            existingNames = categories.filter { it.id != editingCategory?.id }.map { it.name },
             editingCategory = editingCategory,
             onDismiss = closeDialog,
             onSave = { name ->
@@ -185,9 +185,9 @@ private fun CategoryDeleteDialog(
 }
 
 @Composable
-private fun CategoryNameDialog(
-    categories: List<Category>,
-    editingCategory: Category?,
+internal fun CategoryNameDialog(
+    existingNames: List<String>,
+    editingCategory: Category? = null,
     onDismiss: () -> Unit,
     onSave: (String) -> Unit
 ) {
@@ -195,9 +195,7 @@ private fun CategoryNameDialog(
         mutableStateOf(editingCategory?.name.orEmpty())
     }
     val trimmedName = name.trim()
-    val nameExists = categories.any { category ->
-        category.id != editingCategory?.id && category.name.equals(trimmedName, ignoreCase = true)
-    }
+    val nameExists = existingNames.any { it.equals(trimmedName, ignoreCase = true) }
 
     AlertDialog(
         onDismissRequest = onDismiss,

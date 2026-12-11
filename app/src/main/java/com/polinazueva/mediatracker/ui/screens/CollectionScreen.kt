@@ -32,7 +32,6 @@ import com.polinazueva.mediatracker.R
 import com.polinazueva.mediatracker.model.Category
 import com.polinazueva.mediatracker.model.MediaStatus
 import com.polinazueva.mediatracker.ui.components.MediaCard
-import com.polinazueva.mediatracker.ui.extensions.formatProgress
 import com.polinazueva.mediatracker.model.MediaItem
 import com.polinazueva.mediatracker.ui.theme.AddButton
 
@@ -58,7 +57,7 @@ fun CollectionScreen(
         mutableStateOf<MediaStatus?>(null)
     }
     var sort by rememberSaveable {
-        mutableStateOf(CollectionSort.DATE_ADDED)
+        mutableStateOf(CollectionSort.DATE_UPDATED)
     }
 
     LaunchedEffect(categories, selectedCategoryId) {

@@ -28,4 +28,15 @@ data class MediaItem(
     val coverPath: String? = null,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = createdAt
-)
+) {
+    fun formatProgress(): String? {
+        val unit = progressUnit ?: return null
+        val current = currentProgress ?: return null
+
+        return if (totalProgress != null) {
+            "$current / $totalProgress ${unit.shortLabel}"
+        } else {
+            "$current ${unit.shortLabel}"
+        }
+    }
+}

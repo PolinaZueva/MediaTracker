@@ -25,17 +25,17 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import androidx.room.withTransaction
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.polinazueva.mediatracker.data.MediaTrackerDatabase
-import com.polinazueva.mediatracker.model.Category
+import com.polinazueva.mediatracker.ui.MediaTrackerViewModel
 import com.polinazueva.mediatracker.ui.components.MediaTrackerBottomBar
 import com.polinazueva.mediatracker.ui.screens.CategoriesScreen
+import com.polinazueva.mediatracker.ui.screens.CategorySetupScreen
 import com.polinazueva.mediatracker.ui.screens.CollectionScreen
 import com.polinazueva.mediatracker.ui.screens.MediaDetailsScreen
 import com.polinazueva.mediatracker.ui.screens.MediaFormScreen
 import com.polinazueva.mediatracker.ui.theme.MediaTrackerTheme
-import java.io.File
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -43,36 +43,47 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val database = MediaTrackerDatabase.getInstance(applicationContext)
+        val viewModel = ViewModelProvider.create(this, MediaTrackerViewModel.factory(database))[
+            MediaTrackerViewModel::class
+        ]
         setContent {
             MediaTrackerTheme {
-                MediaTrackerApp(database)
+                MediaTrackerApp(viewModel)
             }
         }
     }
 }
 
 @Composable
-fun MediaTrackerApp(database: MediaTrackerDatabase) {
+fun MediaTrackerApp(viewModel: MediaTrackerViewModel) {
     val navController = rememberNavController()
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val currentEntry by navController.currentBackStackEntryAsState()
     val currentRoute = currentEntry?.destination?.route
 
-    val categoryDao = remember(database) { database.categoryDao() }
-    val categoryFlow = remember(categoryDao) { categoryDao.observeAll() }
-    val loadedCategories by categoryFlow.collectAsState(initial = null)
-    val categories by remember { derivedStateOf { loadedCategories.orEmpty() } }
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
-    val mediaItemDao = remember(database) { database.mediaItemDao() }
-    val mediaItemFlow = remember(mediaItemDao) { mediaItemDao.observeAll() }
-    val loadedMediaItems by mediaItemFlow.collectAsState(initial = null)
-    val mediaItems by remember { derivedStateOf { loadedMediaItems.orEmpty() } }
+    fun runCategoryAction(errorMessage: String, action: suspend () -> Boolean) {
+        scope.launch {
+            val changed = try {
+                action()
+            } catch (_: SQLiteException) {
+                false
+            }
+            if (!changed) snackbarHostState.showSnackbar(errorMessage)
+        }
+    }
 
-    if (loadedCategories == null || loadedMediaItems == null) {
+    if (uiState.isLoading) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             CircularProgressIndicator()
         }
+        return
+    }
+
+    if (!uiState.isCategorySetupComplete) {
+        CategorySetupScreen(onContinue = viewModel::finishCategorySetup)
         return
     }
 
@@ -110,10 +121,17 @@ fun MediaTrackerApp(database: MediaTrackerDatabase) {
         ) {
             composable("collection") {
                 CollectionScreen(
-                    mediaItems = mediaItems,
-                    categories = categories,
+                    mediaItems = uiState.mediaItems,
+                    categories = uiState.categories,
                     onAdd = {
-                        navController.navigate("add")
+                        if (uiState.categories.isEmpty()) {
+                            navController.navigate("categories") { launchSingleTop = true }
+                            scope.launch {
+                                snackbarHostState.showSnackbar("Сначала создайте категорию")
+                            }
+                        } else {
+                            navController.navigate("add")
+                        }
                     },
                     onItemClick = { itemId ->
                         navController.navigate("details/$itemId")
@@ -123,31 +141,16 @@ fun MediaTrackerApp(database: MediaTrackerDatabase) {
 
             composable("categories") {
                 CategoriesScreen(
-                    categories = categories,
-                    mediaItems = mediaItems,
+                    categories = uiState.categories,
+                    mediaItems = uiState.mediaItems,
                     onCreateCategory = { name ->
-                        scope.launch {
-                            database.withTransaction {
-                                if (categoryDao.getAll().none { it.name.equals(name, ignoreCase = true) }) {
-                                    categoryDao.insert(Category(name = name))
-                                }
-                            }
-                        }
+                        runCategoryAction("Не удалось создать категорию") { viewModel.createCategory(name) }
                     },
                     onRenameCategory = { id, name ->
-                        scope.launch {
-                            database.withTransaction {
-                                val nameExists = categoryDao.getAll().any {
-                                    it.id != id && it.name.equals(name, ignoreCase = true)
-                                }
-                                if (!nameExists) categoryDao.rename(id, name)
-                            }
-                        }
+                        runCategoryAction("Не удалось переименовать категорию") { viewModel.renameCategory(id, name) }
                     },
                     onDeleteCategory = { id ->
-                        scope.launch {
-                            categoryDao.deleteIfEmpty(id)
-                        }
+                        runCategoryAction("Не удалось удалить категорию") { viewModel.deleteCategory(id) }
                     }
                 )
             }
@@ -161,8 +164,8 @@ fun MediaTrackerApp(database: MediaTrackerDatabase) {
                 )
             ) { entry ->
                 val itemId = entry.arguments?.getLong("itemId")
-                val item = mediaItems.firstOrNull { it.id == itemId }
-                val categoryName = categories.firstOrNull { it.id == item?.categoryId }
+                val item = uiState.mediaItems.firstOrNull { it.id == itemId }
+                val categoryName = uiState.categories.firstOrNull { it.id == item?.categoryId }
                     ?.name ?: "Без категории"
 
                 MediaDetailsScreen(
@@ -173,12 +176,7 @@ fun MediaTrackerApp(database: MediaTrackerDatabase) {
                     onDelete = { id ->
                         scope.launch {
                             try {
-                                val coverPath = database.withTransaction {
-                                    val record = mediaItemDao.findById(id) ?: return@withTransaction null
-                                    mediaItemDao.deleteById(id)
-                                    record.coverPath
-                                }
-                                if (coverPath != null) scope.launch(Dispatchers.IO) { File(coverPath).delete() }
+                                viewModel.deleteMediaItem(id)
                                 if (navController.currentBackStackEntry == entry) navController.popBackStack()
                             } catch (_: SQLiteException) {
                                 snackbarHostState.showSnackbar("Не удалось удалить произведение")
@@ -193,7 +191,7 @@ fun MediaTrackerApp(database: MediaTrackerDatabase) {
                 arguments = listOf(navArgument("itemId") { type = NavType.LongType })
             ) { entry ->
                 val itemId = entry.arguments?.getLong("itemId")
-                val item = mediaItems.firstOrNull { it.id == itemId }
+                val item = uiState.mediaItems.firstOrNull { it.id == itemId }
                 if (item == null) {
                     TextButton(onClick = { navController.popBackStack() }) {
                         Text("Произведение не найдено. Назад")
@@ -202,47 +200,22 @@ fun MediaTrackerApp(database: MediaTrackerDatabase) {
                 }
 
                 MediaFormScreen(
-                    categories = categories,
+                    categories = uiState.categories,
                     initialItem = item,
                     onBack = { navController.popBackStack() },
                     onSaved = { navController.popBackStack() },
-                    onSave = { draft ->
-                        val previous = database.withTransaction {
-                            val current = mediaItemDao.findById(item.id) ?: return@withTransaction null
-                            val edited = current.copy(
-                                title = draft.title,
-                                categoryId = draft.categoryId,
-                                status = draft.status,
-                                progressUnit = draft.progressUnit,
-                                currentProgress = draft.currentProgress,
-                                totalProgress = draft.totalProgress,
-                                coverPath = draft.coverPath
-                            )
-                            if (edited != current) {
-                                mediaItemDao.update(edited.copy(updatedAt = System.currentTimeMillis()))
-                            }
-                            current
-                        }
-                        val oldCoverPath = previous?.coverPath
-                        if (oldCoverPath != null && oldCoverPath != draft.coverPath) {
-                            scope.launch(Dispatchers.IO) { File(oldCoverPath).delete() }
-                        }
-                        previous != null
-                    }
+                    onSave = { draft -> viewModel.updateMediaItem(item.id, draft) }
                 )
             }
 
             composable("add") {
                 MediaFormScreen(
-                    categories = categories,
+                    categories = uiState.categories,
                     onBack = {
                         navController.popBackStack()
                     },
                     onSaved = { navController.popBackStack() },
-                    onSave = { item ->
-                        mediaItemDao.insert(item)
-                        true
-                    }
+                    onSave = viewModel::addMediaItem
                 )
             }
         }

@@ -2,12 +2,22 @@ package com.polinazueva.mediatracker.data
 
 import androidx.room.Dao
 import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import com.polinazueva.mediatracker.model.Category
 import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface CategoryDao {
+    @Query("SELECT EXISTS(SELECT 1 FROM category_setup WHERE id = 1)")
+    fun observeSetupComplete(): Flow<Boolean>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun markSetupComplete(setup: CategorySetup): Long
+
+    @Insert
+    suspend fun insertAll(categories: List<Category>)
+
     @Query("SELECT * FROM categories ORDER BY id")
     fun observeAll(): Flow<List<Category>>
 

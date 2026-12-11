@@ -29,7 +29,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.polinazueva.mediatracker.R
 import com.polinazueva.mediatracker.model.MediaItem
-import com.polinazueva.mediatracker.ui.extensions.formatProgress
 import com.polinazueva.mediatracker.ui.components.SavedMediaCover
 import java.text.SimpleDateFormat
 import java.util.Date
